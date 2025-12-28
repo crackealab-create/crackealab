@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flappy Bird - Vanilla Canvas</title>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: #0b1320;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: #e8f1ff;
+    }
+
+    #game-wrapper {
+      width: min(100vw, 900px);
+      aspect-ratio: 9 / 16;
+      position: relative;
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: linear-gradient(#4ec8ff 0%, #b3ecff 35%, #f7fbff 35%, #f7fbff 100%);
+      border-radius: 16px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    }
+
+    .hint {
+      position: absolute;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.85rem;
+      color: rgba(255, 255, 255, 0.7);
+      text-align: center;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-wrapper">
+    <canvas id="game" width="450" height="800" aria-label="Flappy Bird game" role="img"></canvas>
+    <div class="hint">Tap / Click / Space to flap · R to restart · M to toggle sound</div>
+  </div>
+
+  <script>
+    // ------------------------------
+    // Tunable physics constants
+    // ------------------------------
+    const GRAVITY = 1800; // px/s^2
+    const FLAP_STRENGTH = 550; // px/s
+    const PIPE_SPEED = 220; // px/s
+    const PIPE_SPACING = 280; // px between pipe pairs
+    const PIPE_GAP = 180; // gap size
+    const PIPE_WIDTH = 80;
+    const BIRD_RADIUS = 16;
+    const GROUND_HEIGHT = 80;
+
+    // ------------------------------
+    // Canvas setup
+    // ------------------------------
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const baseSize = { width: canvas.width, height: canvas.height };
+
+    const state = {
+      mode: "menu", // menu | playing | gameover
+      lastTime: 0,
+      bird: {
+        x: baseSize.width * 0.25,
+        y: baseSize.height * 0.4,
+        vy: 0,
+      },
+      pipes: [],
+      score: 0,
+      nextSpawnX: baseSize.width,
+      audioEnabled: true,
+      audioContext: null,
+    };
+
+    function resizeCanvas() {
+      const wrapper = document.getElementById("game-wrapper");
+      const { width, height } = wrapper.getBoundingClientRect();
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      const scaleX = width / baseSize.width;
+      const scaleY = height / baseSize.height;
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    }
+
+    window.addEventListener("resize", resizeCanvas);
+
+    // ------------------------------
+    // Game lifecycle
+    // ------------------------------
+    function init() {
+      resizeCanvas();
+      reset();
+      requestAnimationFrame(loop);
+    }
+
+    function reset() {
+      state.mode = "menu";
+      state.bird.x = baseSize.width * 0.25;
+      state.bird.y = baseSize.height * 0.4;
+      state.bird.vy = 0;
+      state.pipes = [];
+      state.score = 0;
+      state.nextSpawnX = baseSize.width + 100;
+    }
+
+    function startGame() {
+      if (state.mode === "playing") return;
+      state.mode = "playing";
+      state.bird.vy = -FLAP_STRENGTH;
+    }
+
+    function gameOver() {
+      state.mode = "gameover";
+    }
+
+    function spawnPipes() {
+      const minY = 120;
+      const maxY = baseSize.height - GROUND_HEIGHT - 120 - PIPE_GAP;
+      const gapY = minY + Math.random() * (maxY - minY);
+      state.pipes.push({
+        x: state.nextSpawnX,
+        gapY,
+        passed: false,
+      });
+      state.nextSpawnX += PIPE_SPACING;
+    }
+
+    function checkCollisions() {
+      const bird = state.bird;
+      // Ceiling and ground
+      if (bird.y - BIRD_RADIUS <= 0 || bird.y + BIRD_RADIUS >= baseSize.height - GROUND_HEIGHT) {
+        return true;
+      }
+
+      for (const pipe of state.pipes) {
+        const pipeLeft = pipe.x;
+        const pipeRight = pipe.x + PIPE_WIDTH;
+        if (bird.x + BIRD_RADIUS > pipeLeft && bird.x - BIRD_RADIUS < pipeRight) {
+          const gapTop = pipe.gapY;
+          const gapBottom = pipe.gapY + PIPE_GAP;
+          if (bird.y - BIRD_RADIUS < gapTop || bird.y + BIRD_RADIUS > gapBottom) {
+            return true;
+          }
+        }
+      }
+
+      return false;
+    }
+
+    function update(dt) {
+      if (state.mode !== "playing") return;
+
+      state.bird.vy += GRAVITY * dt;
+      state.bird.y += state.bird.vy * dt;
+
+      for (const pipe of state.pipes) {
+        pipe.x -= PIPE_SPEED * dt;
+        if (!pipe.passed && pipe.x + PIPE_WIDTH < state.bird.x - BIRD_RADIUS) {
+          pipe.passed = true;
+          state.score += 1;
+          playBeep(880, 0.06);
+        }
+      }
+
+      if (state.pipes.length === 0 || state.pipes[state.pipes.length - 1].x <= state.nextSpawnX - PIPE_SPACING) {
+        spawnPipes();
+      }
+
+      state.pipes = state.pipes.filter(pipe => pipe.x + PIPE_WIDTH > -50);
+
+      if (checkCollisions()) {
+        gameOver();
+      }
+    }
+
+    function drawBird() {
+      const bird = state.bird;
+      ctx.save();
+      ctx.translate(bird.x, bird.y);
+      ctx.rotate(Math.min(Math.max(bird.vy / 600, -0.6), 0.6));
+
+      ctx.fillStyle = "#ffcc4d";
+      ctx.beginPath();
+      ctx.arc(0, 0, BIRD_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ff914d";
+      ctx.beginPath();
+      ctx.moveTo(BIRD_RADIUS, 0);
+      ctx.lineTo(BIRD_RADIUS + 12, -6);
+      ctx.lineTo(BIRD_RADIUS + 12, 6);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#2b2b2b";
+      ctx.beginPath();
+      ctx.arc(-5, -6, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawPipes() {
+      for (const pipe of state.pipes) {
+        const gapTop = pipe.gapY;
+        const gapBottom = pipe.gapY + PIPE_GAP;
+        ctx.fillStyle = "#2bb673";
+        ctx.fillRect(pipe.x, 0, PIPE_WIDTH, gapTop);
+        ctx.fillRect(pipe.x, gapBottom, PIPE_WIDTH, baseSize.height - gapBottom - GROUND_HEIGHT);
+
+        ctx.fillStyle = "#23945f";
+        ctx.fillRect(pipe.x - 6, gapTop - 20, PIPE_WIDTH + 12, 20);
+        ctx.fillRect(pipe.x - 6, gapBottom, PIPE_WIDTH + 12, 20);
+      }
+    }
+
+    function drawGround() {
+      ctx.fillStyle = "#f2c97d";
+      ctx.fillRect(0, baseSize.height - GROUND_HEIGHT, baseSize.width, GROUND_HEIGHT);
+      ctx.fillStyle = "#d9a760";
+      ctx.fillRect(0, baseSize.height - GROUND_HEIGHT, baseSize.width, 12);
+    }
+
+    function drawUI() {
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.font = "bold 28px sans-serif";
+      ctx.fillText(`Score: ${state.score}`, 20, 40);
+
+      ctx.textAlign = "center";
+      ctx.font = "bold 30px sans-serif";
+      if (state.mode === "menu") {
+        ctx.fillText("Press Space / Click to Start", baseSize.width / 2, baseSize.height / 2 - 20);
+      }
+      if (state.mode === "gameover") {
+        ctx.fillText("Game Over — Press R to Restart", baseSize.width / 2, baseSize.height / 2 - 20);
+      }
+      ctx.textAlign = "left";
+
+      ctx.font = "16px sans-serif";
+      ctx.fillText(`Sound: ${state.audioEnabled ? "On" : "Off"} (M)`, 20, 65);
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, baseSize.width, baseSize.height);
+
+      // Background accent
+      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      ctx.beginPath();
+      ctx.arc(baseSize.width - 80, 120, 40, 0, Math.PI * 2);
+      ctx.fill();
+
+      drawPipes();
+      drawGround();
+      drawBird();
+      drawUI();
+    }
+
+    function loop(timestamp) {
+      const dt = Math.min((timestamp - state.lastTime) / 1000, 0.033);
+      state.lastTime = timestamp;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    // ------------------------------
+    // Input and sound
+    // ------------------------------
+    function flap() {
+      if (state.mode === "menu") {
+        startGame();
+      } else if (state.mode === "gameover") {
+        return;
+      }
+
+      if (state.mode === "playing") {
+        state.bird.vy = -FLAP_STRENGTH;
+        playBeep(520, 0.05);
+      }
+    }
+
+    function toggleSound() {
+      state.audioEnabled = !state.audioEnabled;
+    }
+
+    function playBeep(freq, duration) {
+      if (!state.audioEnabled) return;
+      if (!state.audioContext) {
+        state.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      const ctxAudio = state.audioContext;
+      const osc = ctxAudio.createOscillator();
+      const gain = ctxAudio.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.value = 0.05;
+      osc.connect(gain);
+      gain.connect(ctxAudio.destination);
+      osc.start();
+      osc.stop(ctxAudio.currentTime + duration);
+    }
+
+    window.addEventListener("keydown", (event) => {
+      if (event.code === "Space") {
+        event.preventDefault();
+        flap();
+      } else if (event.code === "KeyR") {
+        if (state.mode === "gameover") {
+          reset();
+        }
+      } else if (event.code === "KeyM") {
+        toggleSound();
+      }
+    });
+
+    window.addEventListener("pointerdown", () => {
+      if (state.mode === "gameover") return;
+      flap();
+    });
+
+    init();
+  </script>
+</body>
+</html>
